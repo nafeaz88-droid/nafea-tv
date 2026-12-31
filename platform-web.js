@@ -276,6 +276,14 @@
           if (token !== playToken) return; // another channel started
           if (v.videoWidth > 0) {
             diagLine('video ok ' + v.videoWidth + 'x' + v.videoHeight + ' at ' + ms + 'ms engine=' + engine);
+            // A leftover message from an earlier channel covers the picture with
+            // a dark panel; with a real frame on screen it must never stay.
+            v.style.visibility = '';
+            var msgEl = document.getElementById('pp-msg');
+            if (msgEl && !msgEl.hidden) {
+              if (typeof window.panelMsg === 'function') window.panelMsg('');
+              diagLine('cleared a panel message that was covering the picture');
+            }
             return;
           }
           // Audio-only with no picture after the first window: on iOS this is the
