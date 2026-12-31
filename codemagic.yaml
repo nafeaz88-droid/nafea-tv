@@ -53,7 +53,18 @@ workflows:
         script: |
           set -e
           cd ios
-          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          # Ask xcodebuild where it actually put the product instead of guessing.
+          SETTINGS=$(xcodebuild -workspace NafeaTV.xcworkspace -scheme NafeaTV -configuration Release \
+            -sdk iphoneos -derivedDataPath build -showBuildSettings 2>/dev/null)
+          TARGET_DIR=$(echo "$SETTINGS" | awk -F' = ' '/^ *TARGET_BUILD_DIR /{print $2; exit}')
+          WRAPPER=$(echo "$SETTINGS" | awk -F' = ' '/^ *WRAPPER_NAME /{print $2; exit}')
+          echo "TARGET_BUILD_DIR=$TARGET_DIR"
+          echo "WRAPPER_NAME=$WRAPPER"
+          APP="$TARGET_DIR/$WRAPPER"
+          if [ ! -d "$APP" ]; then
+            echo "fallback to find: build settings did not resolve"
+            APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          fi
           echo "APP=$APP"
           test -n "$APP"
           echo "=== app size ==="
