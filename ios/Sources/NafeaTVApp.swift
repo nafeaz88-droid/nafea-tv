@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import WebKit
 import MobileVLCKit
 
@@ -79,7 +80,7 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
             reply(id, value: ["ok": true])
         case "info":
             let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0"
-            reply(id, value: ["version": version, "platform": "ios", "mpv": false, "engine": "html5"])
+            reply(id, value: ["version": version, "platform": "ios", "mpv": false, "engine": "vlc"])
         case "play":
             guard let raw = args.first as? String, let url = URL(string: raw) else {
                 reply(id, error: "bad url"); return
