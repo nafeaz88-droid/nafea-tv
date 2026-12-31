@@ -743,6 +743,16 @@ input, button { font-family: inherit; }
 @media (max-width: 820px) {
   html, body { overscroll-behavior: none; }
 
+  /* iOS: let the document scroll instead of an inner fixed-height pane, which
+     Safari refuses to scroll when the layout is taller than the viewport. */
+  html, body { height: auto; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .screen { position: static; inset: auto; display: block; min-height: 100vh; }
+  .app-screen { display: block; }
+  .main { display: block; }
+  .main-body { display: block; }
+  .main-body .content { overflow: visible; height: auto; }
+  .topbar { padding-top: calc(env(safe-area-inset-top, 0px) + 10px); position: sticky; top: 0; background: var(--bg); z-index: 30; }
+
   .login-screen { padding: 14px; }
   .login-card { width: 100%; max-width: 460px; padding: 20px 16px; border-radius: 18px; }
   .login-card .field input, .login-card .field select { font-size: 16px; }
@@ -767,7 +777,7 @@ input, button { font-family: inherit; }
   .main .search input { font-size: 16px; }
   .main-body { flex-direction: column; gap: 10px; padding: 0 10px 10px; }
   .main-body .content { padding: 0; }
-  .main-body .player-panel { order: -1; width: 100%; position: sticky; top: 0; z-index: 20; }
+  .main-body .player-panel { order: -1; width: 100%; position: static; }
   .player-panel .pp-video { aspect-ratio: 16 / 9; }
 
   .chips { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; padding-bottom: 4px; scrollbar-width: none; }
@@ -776,4 +786,12 @@ input, button { font-family: inherit; }
 
   .grid, .grid.live { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 10px; }
   .grid .card .cname { font-size: 12px; }
+
+  /* Settings rows: stack the label above the controls so the description gets
+     the full width instead of a squeezed column. */
+  .setting-row { flex-direction: column; align-items: stretch; gap: 10px; }
+  .setting-row .st-label, .setting-row .st-label .d { max-width: none; }
+  .setting-row .seg { width: 100%; }
+  .setting-row .seg .btn, .setting-row .btn { flex: 1; min-width: 0; }
+  #view-panel .btn, #view-panel .seg .btn { font-size: 13px; }
 }

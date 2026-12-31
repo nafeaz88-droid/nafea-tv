@@ -273,6 +273,11 @@ function setView(view) {
   $('#view-title').textContent = VIEW_TITLES[view] || '';
   $('#search').style.display = (view === 'account' || view === 'playlists' || view === 'settings') ? 'none' : '';
   $('#chips').style.display = (view === 'account' || view === 'playlists' || view === 'settings') ? 'none' : '';
+  const panelBox = $('#player-panel');
+  if (panelBox) {
+    const hidePanel = (view === 'account' || view === 'playlists' || view === 'settings');
+    panelBox.style.display = hidePanel ? 'none' : '';
+  }
 
   if (view === 'account') {
     renderAccount();
@@ -898,7 +903,8 @@ function renderSettings() {
   box.innerHTML = '';
   const panel = document.createElement('div');
   panel.className = 'panel';
-  panel.innerHTML = '<h3>الإعدادات</h3><div class="muted">الإعدادات دي بتتحفظ على الجهاز وبتتطبق على مشغل mpv جوه التطبيق.</div>';
+  const engineName = (S.info && S.info.mpv) ? 'مشغل mpv' : 'مشغل المتصفح';
+  panel.innerHTML = '<h3>الإعدادات</h3><div class="muted">الإعدادات دي بتتحفظ على الجهاز وبتتطبق على ' + engineName + ' جوه التطبيق.</div>';
   box.appendChild(panel);
 
   const rows = [
@@ -982,7 +988,9 @@ function renderSettings() {
   const note = document.createElement('div');
   note.className = 'about-text';
   note.style.marginTop = '14px';
-  note.innerHTML = 'المشغل: <b>mpv</b> — بيفك H.265/HEVC وMKV وTS وكل الصيغ جوه التطبيق نفسه، لحد 8K.';
+  note.innerHTML = (S.info && S.info.mpv)
+    ? 'المشغل: <b>mpv</b> — بيفك H.265/HEVC وMKV وTS وكل الصيغ جوه التطبيق نفسه، لحد 8K.'
+    : 'المشغل: <b>المتصفح</b> — بيشغل HLS وHEVC جوه المتصفح. صيغة MKV مش مدعومة في سفاري، ولو قناة مشتغلتش هتلاقي السبب مكتوب على المشغل.';
   panel.appendChild(note);
 }
 
