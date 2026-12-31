@@ -233,7 +233,8 @@
                    ' target=' + maskUrl(url));
         });
       }
-      var started = isHls ? attachHlsJs() : false;
+      var started = false;
+      if (isHls && !nativeHls && hlsJsOk) started = attachHlsJs();
       if (!started) attachNative();
 
       diagLine('engine ' + engine + ' | nativeHls=' + nativeHls + ' | mse=' + mseOk + ' | hls.js=' + hlsJsOk);
@@ -256,7 +257,12 @@
       function playNow() {
         var p = v.play();
         if (p && p.catch) p.catch(function (err) {
-          diagLine('autoplay blocked: ' + err);
+          var name = (err && err.name) || '';
+          if (name === 'AbortError') {
+            diagLine('play() aborted (source switched or interrupted)');
+            return;
+          }
+          diagLine('autoplay blocked: ' + (name || err));
           if (typeof window.panelMsg === 'function') window.panelMsg('اضغط زر التشغيل ▶ في الشريط تحت الفيديو');
         });
       }
@@ -271,6 +277,11 @@
           if (v.videoWidth > 0) {
             diagLine('video ok ' + v.videoWidth + 'x' + v.videoHeight + ' at ' + ms + 'ms engine=' + engine);
             return;
+          }
+          // Audio-only with no picture after the first window: on iOS this is the
+          // HEVC-in-MPEG-TS case, which Safari's decoder refuses.
+          if (engine === 'native-hls') {
+            diagLine('native HLS gave audio but no picture at ' + ms + 'ms (videoWidth=0)');
           }
           diagLine('no picture at ' + ms + 'ms: videoWidth=0 readyState=' + v.readyState + ' engine=' + engine);
           if (!triedSwitch) {
@@ -292,7 +303,7 @@
           }
         }, ms);
       }
-      check(4000);
+      check(nativeHls ? 8000 : 4000);
 
       return Promise.resolve({ ok: true, engine: engine });
     },
