@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import MobileVLCKit
 
 @main
 struct NafeaTVApp: App {
@@ -32,7 +33,7 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
         cfg.mediaTypesRequiringUserActionForPlayback = []
         cfg.userContentController.add(self, name: "nafea")
         let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0"
-        let bootstrap = "window.NAFEA_NATIVE = { platform: 'ios', version: '\(version)' };"
+        let bootstrap = "window.NAFEA_NATIVE = { platform: 'ios', version: '\(version)', engine: 'vlc' };"
         cfg.userContentController.addUserScript(
             WKUserScript(source: bootstrap, injectionTime: .atDocumentStart, forMainFrameOnly: true))
 
@@ -79,6 +80,16 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
         case "info":
             let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0"
             reply(id, value: ["version": version, "platform": "ios", "mpv": false, "engine": "html5"])
+        case "play":
+            guard let raw = args.first as? String, let url = URL(string: raw) else {
+                reply(id, error: "bad url"); return
+            }
+            let title = (args.count > 1 ? args[1] as? String : nil) ?? ""
+            presentPlayer(url: url, title: title)
+            reply(id, value: ["ok": true, "engine": "vlc"])
+        case "stop":
+            dismissPlayer()
+            reply(id, value: ["ok": true])
         case "diagGet":
             reply(id, value: log.joined(separator: "\n"))
         case "diagClear":
@@ -86,6 +97,30 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
             reply(id, value: ["ok": true])
         default:
             reply(id, error: "unknown method \(method)")
+        }
+    }
+
+    // MARK: - Playback through MobileVLCKit (HEVC, TS, MKV - what Safari cannot do)
+
+    private var playerController: VLCPlayerController?
+
+    private func presentPlayer(url: URL, title: String) {
+        DispatchQueue.main.async {
+            self.dismissPlayer()
+            guard let root = self.webView?.window?.rootViewController else { return }
+            let controller = VLCPlayerController(url: url, title: title)
+            controller.modalPresentationStyle = .fullScreen
+            var top = root
+            while let presented = top.presentedViewController { top = presented }
+            self.playerController = controller
+            top.present(controller, animated: true, completion: nil)
+        }
+    }
+
+    private func dismissPlayer() {
+        DispatchQueue.main.async {
+            self.playerController?.dismiss(animated: true, completion: nil)
+            self.playerController = nil
         }
     }
 
@@ -130,4 +165,79 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
         log.append(line)
         if log.count > 2000 { log.removeFirst() }
     }
+}
+
+
+/// Full-screen VLCKit player. The engine ships inside the app, so H.265, raw TS
+/// and MKV play here even though Safari's own player refuses them.
+final class VLCPlayerController: UIViewController {
+    private let player = VLCMediaPlayer()
+    private let mediaURL: URL
+    private let titleText: String
+
+    init(url: URL, title: String) {
+        self.mediaURL = url
+        self.titleText = title
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+
+        player.drawable = view
+        let media = VLCMedia(url: mediaURL)
+        media.addOptions([
+            "network-caching": 1500,
+            "live-caching": 1500,
+            "clock-jitter": 0,
+            "clock-synchro": 0,
+        ])
+        player.media = media
+        player.play()
+
+        let close = UIButton(type: .system)
+        close.setTitle("✕", for: .normal)
+        close.titleLabel?.font = .systemFont(ofSize: 26, weight: .semibold)
+        close.tintColor = .white
+        close.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        close.layer.cornerRadius = 22
+        close.translatesAutoresizingMaskIntoConstraints = false
+        close.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
+        view.addSubview(close)
+
+        let label = UILabel()
+        label.text = titleText
+        label.textColor = .white
+        label.font = .systemFont(ofSize: 14, weight: .medium)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.backgroundColor = UIColor.black.withAlphaComponent(0.35)
+        label.textAlignment = .center
+        label.numberOfLines = 1
+        view.addSubview(label)
+
+        NSLayoutConstraint.activate([
+            close.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
+            close.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 14),
+            close.widthAnchor.constraint(equalToConstant: 44),
+            close.heightAnchor.constraint(equalToConstant: 44),
+            label.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            label.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
+        ])
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        player.stop()
+        super.viewWillDisappear(animated)
+    }
+
+    @objc private func closeTapped() {
+        player.stop()
+        dismiss(animated: true, completion: nil)
+    }
+
+    override var prefersHomeIndicatorAutoHidden: Bool { true }
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .all }
 }

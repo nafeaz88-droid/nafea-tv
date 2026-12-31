@@ -17,11 +17,16 @@ workflows:
         script: brew install xcodegen
       - name: Generate Xcode project
         script: cd ios && xcodegen generate
+      - name: Install CocoaPods (MobileVLCKit)
+        script: |
+          set -e
+          cd ios
+          pod install --repo-update
       - name: Build app without signing
         script: |
           set -e
           cd ios
-          xcodebuild -project NafeaTV.xcodeproj -scheme NafeaTV -configuration Release \
+          xcodebuild -workspace NafeaTV.xcworkspace -scheme NafeaTV -configuration Release \
             -sdk iphoneos -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build
