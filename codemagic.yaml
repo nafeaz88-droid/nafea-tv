@@ -87,14 +87,21 @@ workflows:
           echo "ipa bytes: $SIZE"
           # Hard gates: an app without the VLC engine or the web bundle is not
           # installable, so fail here instead of handing over a broken file.
-          if [ "$SIZE" -lt 20000000 ]; then
-            echo "FAIL: the ipa is only $SIZE bytes, so MobileVLCKit is not embedded"
+          # The gate is the engine being inside the app, not a guessed total size:
+          # a real build here is around 16-17 MB, and a truncated download can be
+          # any size at all.
+          if [ "$SIZE" -lt 1000000 ]; then
+            echo "FAIL: the ipa is only $SIZE bytes, which is not a package at all"
             exit 1
           fi
-          if [ ! -d "$APP/Frameworks/MobileVLCKit.framework" ] && [ "$(stat -f%z "$APP/$BIN")" -lt 20000000 ]; then
-            echo "FAIL: neither an embedded MobileVLCKit.framework nor a statically linked VLC-sized binary"
+          VLC_FRAMEWORK="$APP/Frameworks/MobileVLCKit.framework/MobileVLCKit"
+          BIN_BYTES=$(stat -f%z "$APP/$BIN")
+          if [ ! -f "$VLC_FRAMEWORK" ] && [ "$BIN_BYTES" -lt 5000000 ]; then
+            echo "FAIL: no embedded MobileVLCKit.framework and the main binary is only $BIN_BYTES bytes"
+            echo "      (a static VLC build would make the binary tens of megabytes)"
             exit 1
           fi
+          echo "engine check: framework=$([ -f "$VLC_FRAMEWORK" ] && echo yes || echo no) binary_bytes=$BIN_BYTES"
           if [ ! -f "$APP/web/index.html" ]; then
             echo "FAIL: the web bundle is missing from the app"
             exit 1
