@@ -11,6 +11,7 @@ workflows:
           set -e
           mkdir -p ios/Resources/web/vendor
           cp index.html app.js platform-web.js styles.css icon.png ios/Resources/web/
+          cp build.js manifest.webmanifest sw-register.js sw.js ios/Resources/web/ 2>/dev/null || true
           cp vendor/hls.min.js ios/Resources/web/vendor/
           grep -c 'platform-web.js' ios/Resources/web/index.html
       - name: Install xcodegen
