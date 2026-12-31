@@ -7,8 +7,7 @@
  * and a message handler named "nafea" that answers:
  *   { id, method, args }  ->  window.__nafeaReply(id, { ok, value } | { ok:false, error })
  * Supported methods: get, configLoad, configSave, configClear, info, diagGet, diagClear.
- * Playback stays in the web layer: an HTML5 <video> inside the player panel,
- * which plays HLS natively on iOS and through hls.js elsewhere.
+ * Playback stays in the web layer: an HTML5 <video> inside the player panel.
  */
 (function () {
   if (window.nafea) return; // Electron preload already provided the bridge
@@ -24,19 +23,31 @@
   var videoEl = null;
   var cfgKey = 'nafea-config';
   var version = (window.NAFEA_NATIVE && window.NAFEA_NATIVE.version) || '1.4.0';
+  var playToken = 0;
 
   function nowIso() { return new Date().toISOString(); }
 
-  function diagLine(text) {
-    diag.push(nowIso() + ' ' + String(text));
-    if (diag.length > 3000) diag.shift();
+  /* Credentials live inside panel URLs: /live/<user>/<pass>/<id> and
+   * player_api.php?username=..&password=... . Nothing that leaves this file may
+   * carry them, including the diagnostic log the user copies. */
+  function maskUrl(u) {
+    var s = String(u == null ? '' : u);
+    s = s.replace(/([?&](?:username|password)=)[^&#\s]*/gi, '$1***');
+    s = s.replace(/\/(live|movie|series|timeshift|play|hls|stream)\/[^/\s]+\/[^/\s]+\//gi, '/$1/***/***/');
+    s = s.replace(/(:\/\/[^/\s]+)\/[^/\s]+\/[^/\s]+\/(\d+\.(?:m3u8|ts|mp4|mkv|avi))/gi, '$1/***/***/$2');
+    return s;
   }
 
-  function maskUrl(u) {
-    try {
-      var m = String(u).match(/^(https?:\/\/[^/]+)(\/[^?]*)?/i);
-      return m ? m[1] + (m[2] || '') + '/***' : String(u).slice(0, 60);
-    } catch (e) { return '***'; }
+  function sanitizeLine(line) {
+    var out = String(line == null ? '' : line);
+    out = out.replace(/([?&](?:username|password)=)[^&#\s]*/gi, '$1***');
+    out = out.replace(/\/(live|movie|series|timeshift|play|hls|stream)\/[^/\s]+\/[^/\s]+\//gi, '/$1/***/***/');
+    return out;
+  }
+
+  function diagLine(text) {
+    diag.push(nowIso() + ' ' + sanitizeLine(text));
+    if (diag.length > 3000) diag.shift();
   }
 
   window.__nafeaReply = function (id, payload) {
@@ -110,8 +121,7 @@
       }, function (err) {
         if (upgraded) return { ok: false, error: 'mixed-content' };
         // Distinguish "server unreachable" from "server reachable but the browser
-        // is not allowed to read the reply" (no CORS headers). An opaque request
-        // succeeds in the second case and fails in the first.
+        // is not allowed to read the reply" (no CORS headers).
         return fetch(url, { mode: 'no-cors', cache: 'no-store' }).then(function () {
           return { ok: false, error: 'cors' };
         }, function () {
@@ -141,31 +151,27 @@
     playMpv: function (url, title, settings, rect) {
       var v = panelVideo();
       if (!v) { fail('player element missing'); return Promise.resolve({ ok: false, error: 'no player element' }); }
+
       // app.js hides the element before handing off to the native engine; the
       // web build draws into that same element, so it has to be visible again.
       v.style.visibility = '';
       v.style.display = '';
       clearVideo();
-      diagLine('PLAY ' + maskUrl(url) + ' [' + (title || '') + ']');
+
+      var token = ++playToken;
       var isHls = /\.m3u8(\?|$)/i.test(url);
       var isMkv = /\.mkv(\?|$)/i.test(url);
+      var nativeHls = v.canPlayType('application/vnd.apple.mpegurl') !== '';
+      var mseOk = !!(window.ManagedMediaSource || window.MediaSource);
+      var hlsJsOk = !!(window.Hls && window.Hls.isSupported && window.Hls.isSupported());
+
+      diagLine('PLAY ' + maskUrl(url) + ' [' + (title || '') + ']');
+
       if (isMkv) {
-        // Safari and Android WebView have no MKV support at all; say so in the
-        // panel instead of the generic "engine missing" message.
         fail('صيغة MKV مش مدعومة في المتصفح — الأفلام بصيغة MP4 بس هي اللي هتشتغل');
         return Promise.resolve({ ok: true, engine: 'unsupported-mkv' });
       }
-      var nativeHls = v.canPlayType('application/vnd.apple.mpegurl') !== '';
-      if (isHls && !nativeHls && window.Hls && window.Hls.isSupported()) {
-        hls = new window.Hls({ maxBufferLength: 30, lowLatencyMode: false });
-        hls.on(window.Hls.Events.ERROR, function (_e, data) {
-          if (data && data.fatal) fail('HLS error: ' + (data.details || data.type || 'unknown'));
-        });
-        hls.loadSource(url);
-        hls.attachMedia(v);
-      } else {
-        v.src = url;
-      }
+
       if (!hasNative) {
         // Phones have no keyboard and no hover: native controls give a way to
         // start playback if the browser blocks autoplay, and a fullscreen button.
@@ -173,33 +179,111 @@
         v.setAttribute('playsinline', '');
         v.setAttribute('webkit-playsinline', '');
       }
+
+      var engine = 'html5';
+
+      function attachHlsJs() {
+        if (!hlsJsOk) return false;
+        try {
+          hls = new window.Hls({ maxBufferLength: 30, lowLatencyMode: false, enableWorker: true });
+          hls.on(window.Hls.Events.MANIFEST_PARSED, function (_e, data) {
+            try {
+              var lv = (data && data.levels && data.levels[0]) || {};
+              diagLine('manifest: levels=' + ((data && data.levels) ? data.levels.length : 0) +
+                       ' video=' + (lv.videoCodec || '?') + ' audio=' + (lv.audioCodec || '?'));
+            } catch (e) { /* ignore */ }
+          });
+          hls.on(window.Hls.Events.ERROR, function (_e, data) {
+            if (data && data.fatal) diagLine('hls.js fatal: ' + (data.details || data.type || 'unknown'));
+          });
+          hls.loadSource(url);
+          hls.attachMedia(v);
+          engine = 'hls.js';
+          return true;
+        } catch (e) {
+          diagLine('hls.js setup failed: ' + (e && e.message));
+          return false;
+        }
+      }
+
+      function attachNative() {
+        if (hls) { try { hls.destroy(); } catch (e) {} hls = null; }
+        v.src = url;
+        engine = isHls ? 'native-hls' : 'html5';
+      }
+
+      // Start with hls.js when the browser can feed it (it transmuxes TS to
+      // fMP4, which sidesteps a native HLS path that loads but never decodes).
+      var started = isHls ? attachHlsJs() : false;
+      if (!started) attachNative();
+
+      diagLine('engine ' + engine + ' | nativeHls=' + nativeHls + ' | mse=' + mseOk + ' | hls.js=' + hlsJsOk);
+
       v.onloadedmetadata = function () {
         diagLine('meta ' + (title || '') + ': ' + v.videoWidth + 'x' + v.videoHeight +
-                 ' readyState=' + v.readyState + ' duration=' + (isFinite(v.duration) ? Math.round(v.duration) : 'live'));
+                 ' readyState=' + v.readyState + ' engine=' + engine);
       };
       v.onerror = function () {
         var e = v.error;
         var why = e ? (e.code + ' ' + (e.message || '')) : 'unknown';
-        diagLine('video error ' + why + ' src=' + maskUrl(url));
-        // Show the reason on the player itself, in the user's words.
-        var msg = e && e.code === 4
-          ? 'القناة دي صيغتها مش مدعومة في متصفح الايفون — جرّب قناة تانية، أو استخدم نسخة الويندوز'
-          : 'القناة مش راضية تفتح على المتصفح (' + why + ') — جرّب تاني أو جرّب قناة تانية';
-        if (typeof window.panelMsg === 'function') window.panelMsg(msg);
+        diagLine('video error ' + why + ' engine=' + engine + ' src=' + maskUrl(url));
+        if (typeof window.panelMsg === 'function') {
+          window.panelMsg(e && e.code === 4
+            ? 'صيغة القناة دي مش مدعومة في متصفح الايفون — جرّب قناة تانية'
+            : 'القناة مش راضية تفتح على المتصفح (' + why + ')');
+        }
       };
-      var p = v.play();
-      if (p && p.catch) p.catch(function (err) {
-        diagLine('autoplay blocked: ' + err);
-        if (typeof window.panelMsg === 'function') window.panelMsg('اضغط زر التشغيل ▶ في الشريط تحت الفيديو');
-      });
-      var engine = isHls ? (nativeHls ? 'avplayer-hls' : 'hls.js') : 'html5';
-      diagLine('engine ' + engine + ' | nativeHls=' + nativeHls + ' | hls.js=' + !!(window.Hls && window.Hls.isSupported()));
+
+      function playNow() {
+        var p = v.play();
+        if (p && p.catch) p.catch(function (err) {
+          diagLine('autoplay blocked: ' + err);
+          if (typeof window.panelMsg === 'function') window.panelMsg('اضغط زر التشغيل ▶ في الشريط تحت الفيديو');
+        });
+      }
+      playNow();
+
+      // A stream can load, report readyState 1 and still never produce a frame
+      // (videoWidth stays 0). Switch engine once, then give up out loud.
+      var triedSwitch = false;
+      function check(ms) {
+        setTimeout(function () {
+          if (token !== playToken) return; // another channel started
+          if (v.videoWidth > 0) {
+            diagLine('video ok ' + v.videoWidth + 'x' + v.videoHeight + ' at ' + ms + 'ms engine=' + engine);
+            return;
+          }
+          diagLine('no picture at ' + ms + 'ms: videoWidth=0 readyState=' + v.readyState + ' engine=' + engine);
+          if (!triedSwitch) {
+            triedSwitch = true;
+            if (engine === 'hls.js' && nativeHls) {
+              diagLine('falling back to native HLS');
+              attachNative();
+              playNow();
+              check(6000);
+              return;
+            }
+            if (engine !== 'hls.js' && hlsJsOk) {
+              diagLine('falling back to hls.js');
+              if (attachHlsJs()) { playNow(); check(6000); return; }
+            }
+          }
+          if (typeof window.panelMsg === 'function') {
+            window.panelMsg('المتصفح مش قادر يفك صورة القناة دي (الصوت شغال). جرّب قناة تانية، أو استخدم نسخة الويندوز');
+          }
+        }, ms);
+      }
+      check(4000);
+
       return Promise.resolve({ ok: true, engine: engine });
     },
     moveMpv: function () { /* the <video> lives in the panel, nothing to move */ },
-    stopMpv: function () { clearVideo(); return Promise.resolve({ ok: true }); },
+    stopMpv: function () { playToken++; clearVideo(); return Promise.resolve({ ok: true }); },
     onPlayerExit: function (cb) { exitCb = cb; },
-    diagGet: function () { return hasNative ? callNative('diagGet', []) : Promise.resolve(diag.join('\n')); },
+    diagGet: function () {
+      if (hasNative) return callNative('diagGet', []);
+      return Promise.resolve(diag.map(sanitizeLine).join('\n'));
+    },
     diagOpen: function () { return Promise.resolve({ ok: true }); },
     diagClear: function () {
       diag.length = 0;

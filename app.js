@@ -271,8 +271,14 @@ function setView(view) {
   $('#search').value = '';
   $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   $('#view-title').textContent = VIEW_TITLES[view] || '';
-  $('#search').style.display = (view === 'account' || view === 'playlists' || view === 'settings') ? 'none' : '';
-  $('#chips').style.display = (view === 'account' || view === 'playlists' || view === 'settings') ? 'none' : '';
+  const plainView = (view === 'account' || view === 'playlists' || view === 'settings');
+  $('#search').style.display = plainView ? 'none' : '';
+  $('#chips').style.display = plainView ? 'none' : '';
+  // Those screens carry their own heading: drop the whole top bar so no stale
+  // search box, channel count or duplicate title is left behind.
+  const topbar = document.querySelector('.topbar');
+  if (topbar) topbar.style.display = plainView ? 'none' : '';
+  if (plainView && $('#view-sub')) $('#view-sub').textContent = '';
   const panelBox = $('#player-panel');
   if (panelBox) {
     const hidePanel = (view === 'account' || view === 'playlists' || view === 'settings');
