@@ -38,18 +38,57 @@ workflows:
           grep -n -m 40 -E "error:|fatal error:" xcodebuild.log || echo "(no error: lines found)"
           echo "=== last 30 lines ==="
           tail -30 xcodebuild.log
+          if [ "$status" -eq 0 ]; then
+            echo "=== linker settings actually used ==="
+            xcodebuild -workspace NafeaTV.xcworkspace -scheme NafeaTV -configuration Release -sdk iphoneos \
+              -showBuildSettings 2>/dev/null | grep -E "OTHER_LDFLAGS|FRAMEWORK_SEARCH_PATHS|PODS_ROOT|LIBRARY_SEARCH_PATHS" | head -20 || true
+            APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+            echo "=== built app: $APP ==="
+            du -sh "$APP" || true
+            ls -la "$APP" || true
+            ls -la "$APP/Frameworks" || echo "(no Frameworks directory)"
+          fi
           exit $status
       - name: Package unsigned ipa
         script: |
           set -e
           cd ios
           APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          echo "APP=$APP"
           test -n "$APP"
+          echo "=== app size ==="
+          du -sh "$APP"
+          echo "=== app contents ==="
+          ls -la "$APP"
+          echo "=== embedded frameworks ==="
+          ls -la "$APP/Frameworks" || echo "(no Frameworks directory)"
+          echo "=== main binary ==="
+          BIN=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP/Info.plist")
+          ls -la "$APP/$BIN"
+          lipo -info "$APP/$BIN" || true
+          echo "=== web bundle inside the app ==="
+          ls -la "$APP/web" || echo "(no web directory)"
           rm -rf Payload NAFEA-TV.ipa
           mkdir -p Payload
           cp -R "$APP" Payload/
           zip -qry NAFEA-TV.ipa Payload
-          ls -l NAFEA-TV.ipa
+          SIZE=$(stat -f%z NAFEA-TV.ipa)
+          echo "ipa bytes: $SIZE"
+          # Hard gates: an app without the VLC engine or the web bundle is not
+          # installable, so fail here instead of handing over a broken file.
+          if [ "$SIZE" -lt 20000000 ]; then
+            echo "FAIL: the ipa is only $SIZE bytes, so MobileVLCKit is not embedded"
+            exit 1
+          fi
+          if [ ! -d "$APP/Frameworks/MobileVLCKit.framework" ] && [ "$(stat -f%z "$APP/$BIN")" -lt 20000000 ]; then
+            echo "FAIL: neither an embedded MobileVLCKit.framework nor a statically linked VLC-sized binary"
+            exit 1
+          fi
+          if [ ! -f "$APP/web/index.html" ]; then
+            echo "FAIL: the web bundle is missing from the app"
+            exit 1
+          fi
+          echo "ipa checks passed"
     artifacts:
       - ios/NAFEA-TV.ipa
       - ios/xcodebuild.log
