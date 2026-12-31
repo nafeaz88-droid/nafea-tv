@@ -141,13 +141,19 @@
     playMpv: function (url, title, settings, rect) {
       var v = panelVideo();
       if (!v) { fail('player element missing'); return Promise.resolve({ ok: false, error: 'no player element' }); }
+      // app.js hides the element before handing off to the native engine; the
+      // web build draws into that same element, so it has to be visible again.
+      v.style.visibility = '';
+      v.style.display = '';
       clearVideo();
       diagLine('PLAY ' + maskUrl(url) + ' [' + (title || '') + ']');
       var isHls = /\.m3u8(\?|$)/i.test(url);
       var isMkv = /\.mkv(\?|$)/i.test(url);
       if (isMkv) {
-        fail('MKV needs the native engine (not available in this build)');
-        return Promise.resolve({ ok: false, error: 'mkv unsupported on this platform' });
+        // Safari and Android WebView have no MKV support at all; say so in the
+        // panel instead of the generic "engine missing" message.
+        fail('صيغة MKV مش مدعومة في المتصفح — الأفلام بصيغة MP4 بس هي اللي هتشتغل');
+        return Promise.resolve({ ok: true, engine: 'unsupported-mkv' });
       }
       var nativeHls = v.canPlayType('application/vnd.apple.mpegurl') !== '';
       if (isHls && !nativeHls && window.Hls && window.Hls.isSupported()) {
@@ -160,9 +166,29 @@
       } else {
         v.src = url;
       }
+      if (!hasNative) {
+        // Phones have no keyboard and no hover: native controls give a way to
+        // start playback if the browser blocks autoplay, and a fullscreen button.
+        v.controls = true;
+        v.setAttribute('playsinline', '');
+        v.setAttribute('webkit-playsinline', '');
+      }
+      v.onloadedmetadata = function () {
+        diagLine('meta ' + (title || '') + ': ' + v.videoWidth + 'x' + v.videoHeight +
+                 ' readyState=' + v.readyState + ' duration=' + (isFinite(v.duration) ? Math.round(v.duration) : 'live'));
+      };
+      v.onerror = function () {
+        var e = v.error;
+        diagLine('video error ' + (e ? e.code + ' ' + (e.message || '') : 'unknown') + ' src=' + maskUrl(url));
+      };
       var p = v.play();
-      if (p && p.catch) p.catch(function (err) { diagLine('autoplay blocked: ' + err); });
-      return Promise.resolve({ ok: true, engine: isHls ? (nativeHls ? 'avplayer-hls' : 'hls.js') : 'html5' });
+      if (p && p.catch) p.catch(function (err) {
+        diagLine('autoplay blocked: ' + err);
+        if (typeof window.panelMsg === 'function') window.panelMsg('اضغط زر التشغيل ▶ في الشريط تحت الفيديو');
+      });
+      var engine = isHls ? (nativeHls ? 'avplayer-hls' : 'hls.js') : 'html5';
+      diagLine('engine ' + engine + ' | nativeHls=' + nativeHls + ' | hls.js=' + !!(window.Hls && window.Hls.isSupported()));
+      return Promise.resolve({ ok: true, engine: engine });
     },
     moveMpv: function () { /* the <video> lives in the panel, nothing to move */ },
     stopMpv: function () { clearVideo(); return Promise.resolve({ ok: true }); },
@@ -174,6 +200,15 @@
       return hasNative ? callNative('diagClear', []) : Promise.resolve({ ok: true });
     }
   };
+
+  document.addEventListener('click', function (ev) {
+    var btn = ev.target && ev.target.closest ? ev.target.closest('#pp-fs') : null;
+    if (!btn) return;
+    var v = panelVideo();
+    if (v && typeof v.webkitEnterFullscreen === 'function') {
+      try { v.webkitEnterFullscreen(); } catch (e) { /* ignore */ }
+    }
+  }, true);
 
   diagLine('platform shim ready (' + (hasNative ? (android ? 'android' : 'ios') : 'web') + ')');
 })();
