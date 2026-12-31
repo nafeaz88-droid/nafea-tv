@@ -195,7 +195,13 @@
             } catch (e) { /* ignore */ }
           });
           hls.on(window.Hls.Events.ERROR, function (_e, data) {
-            if (data && data.fatal) diagLine('hls.js fatal: ' + (data.details || data.type || 'unknown'));
+            if (!data) return;
+            var resp = data.response || {};
+            var detail = 'hls.js ' + (data.fatal ? 'fatal ' : '') + (data.details || data.type || 'error') +
+                         ' | status=' + (resp.code || '-') +
+                         ' | url=' + maskUrl(data.url || resp.url || '') +
+                         ' | text=' + String(resp.text || '').slice(0, 120);
+            diagLine(detail);
           });
           hls.loadSource(url);
           hls.attachMedia(v);
@@ -215,6 +221,18 @@
 
       // Start with hls.js when the browser can feed it (it transmuxes TS to
       // fMP4, which sidesteps a native HLS path that loads but never decodes).
+      if (isHls) {
+        // Say out loud whether the manifest is readable from this page at all:
+        // a cross-origin playlist without CORS headers kills hls.js before it
+        // can transmux anything, and that is a different fault from a codec.
+        fetch(url, { method: 'GET', cache: 'no-store' }).then(function (r) {
+          diagLine('manifest probe: status=' + r.status + ' final=' + maskUrl(r.url) +
+                   ' page=' + location.host + ' readable=true');
+        }).catch(function (e) {
+          diagLine('manifest probe: readable=false (' + (e && e.message) + ') page=' + location.host +
+                   ' target=' + maskUrl(url));
+        });
+      }
       var started = isHls ? attachHlsJs() : false;
       if (!started) attachNative();
 
