@@ -107,7 +107,8 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
     private func presentPlayer(url: URL, title: String) {
         DispatchQueue.main.async {
             self.dismissPlayer()
-            guard let root = self.webView?.window?.rootViewController else { return }
+            let root = self.webView?.window?.rootViewController ?? Self.keyWindowRoot()
+            guard let root = root else { return }
             let controller = VLCPlayerController(url: url, title: title)
             controller.modalPresentationStyle = .fullScreen
             var top = root
@@ -122,6 +123,16 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
             self.playerController?.dismiss(animated: true, completion: nil)
             self.playerController = nil
         }
+    }
+
+    private static func keyWindowRoot() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        for scene in scenes {
+            if let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first {
+                return window.rootViewController
+            }
+        }
+        return nil
     }
 
     private func httpGet(_ url: URL, id: String) {
@@ -190,9 +201,6 @@ final class VLCPlayerController: UIViewController {
         player.drawable = view
         let media = VLCMedia(url: mediaURL)
         player.media = media
-        // 1.5s of buffer keeps live channels from stalling without adding lag.
-        player.media?.addOption(":network-caching=1500")
-        player.media?.addOption(":live-caching=1500")
         player.play()
 
         let close = UIButton(type: .system)
