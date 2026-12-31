@@ -22,7 +22,8 @@
   var hls = null;
   var videoEl = null;
   var cfgKey = 'nafea-config';
-  var version = (window.NAFEA_NATIVE && window.NAFEA_NATIVE.version) || '1.4.0';
+  var build = window.NAFEA_BUILD || 'dev';
+  var version = ((window.NAFEA_NATIVE && window.NAFEA_NATIVE.version) || '1.4.0') + ' · ' + build;
   var playToken = 0;
 
   function nowIso() { return new Date().toISOString(); }
@@ -300,5 +301,5 @@
     }
   }, true);
 
-  diagLine('platform shim ready (' + (hasNative ? (android ? 'android' : 'ios') : 'web') + ')');
+  diagLine('NAFEA TV build ' + build + ' | shim ready (' + (hasNative ? (android ? 'android' : 'ios') : 'web') + ')');
 })();

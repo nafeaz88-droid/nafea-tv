@@ -1,0 +1,1 @@
+window.NAFEA_BUILD = "20261231-201017";
