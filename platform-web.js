@@ -179,7 +179,13 @@
       };
       v.onerror = function () {
         var e = v.error;
-        diagLine('video error ' + (e ? e.code + ' ' + (e.message || '') : 'unknown') + ' src=' + maskUrl(url));
+        var why = e ? (e.code + ' ' + (e.message || '')) : 'unknown';
+        diagLine('video error ' + why + ' src=' + maskUrl(url));
+        // Show the reason on the player itself, in the user's words.
+        var msg = e && e.code === 4
+          ? 'القناة دي صيغتها مش مدعومة في متصفح الايفون — جرّب قناة تانية، أو استخدم نسخة الويندوز'
+          : 'القناة مش راضية تفتح على المتصفح (' + why + ') — جرّب تاني أو جرّب قناة تانية';
+        if (typeof window.panelMsg === 'function') window.panelMsg(msg);
       };
       var p = v.play();
       if (p && p.catch) p.catch(function (err) {
