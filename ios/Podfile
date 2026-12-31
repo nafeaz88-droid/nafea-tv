@@ -4,3 +4,32 @@ target 'NafeaTV' do
   use_frameworks!
   pod 'MobileVLCKit', '~> 3.6'
 end
+
+# MobileVLCKit still declares an old minimum OS (9.0). Xcode 27 only builds for
+# 15.0 and newer, so every pod target is raised here instead of at the podspec.
+post_install do |installer|
+  forced = {
+    'IPHONEOS_DEPLOYMENT_TARGET' => '16.0',
+    'ENABLE_BITCODE' => 'NO',
+    'ENABLE_USER_SCRIPT_SANDBOXING' => 'NO',
+    'CODE_SIGNING_ALLOWED' => 'NO',
+    'CODE_SIGNING_REQUIRED' => 'NO',
+    'EXPANDED_CODE_SIGN_IDENTITY' => '',
+  }
+  installer.pods_project.build_configurations.each do |config|
+    forced.each { |k, v| config.build_settings[k] = v }
+  end
+  installer.pods_project.targets.each do |target|
+    target.build_configurations.each do |config|
+      forced.each { |k, v| config.build_settings[k] = v }
+      config.build_settings['SWIFT_VERSION'] ||= '5.0'
+    end
+  end
+  installer.aggregate_targets.each do |agg|
+    agg.user_project.native_targets.each do |t|
+      t.build_configurations.each do |config|
+        config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '16.0'
+      end
+    end
+  end
+end
