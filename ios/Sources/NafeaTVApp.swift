@@ -189,13 +189,10 @@ final class VLCPlayerController: UIViewController {
 
         player.drawable = view
         let media = VLCMedia(url: mediaURL)
-        media.addOptions([
-            "network-caching": 1500,
-            "live-caching": 1500,
-            "clock-jitter": 0,
-            "clock-synchro": 0,
-        ])
         player.media = media
+        // 1.5s of buffer keeps live channels from stalling without adding lag.
+        player.media?.addOption(":network-caching=1500")
+        player.media?.addOption(":live-caching=1500")
         player.play()
 
         let close = UIButton(type: .system)
