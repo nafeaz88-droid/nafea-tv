@@ -150,6 +150,16 @@
     openExternal: function (url) { window.open(url, '_blank'); },
     playExternal: function (url) { window.open(url, '_blank'); },
     playMpv: function (url, title, settings, rect) {
+      // Native shell with the VLC engine: it plays what the browser cannot.
+      if (hasNative && window.NAFEA_NATIVE && window.NAFEA_NATIVE.engine === 'vlc') {
+        diagLine('PLAY (vlc) ' + maskUrl(url) + ' [' + (title || '') + ']');
+        return callNative('play', [url, title || '']).then(function () {
+          return { ok: true, engine: 'vlc' };
+        }, function (err) {
+          fail((err && err.message) || 'vlc failed');
+          return { ok: false, error: 'vlc failed' };
+        });
+      }
       var v = panelVideo();
       if (!v) { fail('player element missing'); return Promise.resolve({ ok: false, error: 'no player element' }); }
 
@@ -316,7 +326,14 @@
       return Promise.resolve({ ok: true, engine: engine });
     },
     moveMpv: function () { /* the <video> lives in the panel, nothing to move */ },
-    stopMpv: function () { playToken++; clearVideo(); return Promise.resolve({ ok: true }); },
+    stopMpv: function () {
+      playToken++;
+      clearVideo();
+      if (hasNative && window.NAFEA_NATIVE && window.NAFEA_NATIVE.engine === 'vlc') {
+        callNative('stop', []).catch(function () {});
+      }
+      return Promise.resolve({ ok: true });
+    },
     onPlayerExit: function (cb) { exitCb = cb; },
     diagGet: function () {
       if (hasNative) return callNative('diagGet', []);
