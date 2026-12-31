@@ -107,6 +107,23 @@ workflows:
             exit 1
           fi
           echo "ipa checks passed"
+      - name: Publish a no-login download link
+        script: |
+          set -e
+          cd ios
+          SIZE=$(stat -f%z NAFEA-TV.ipa)
+          MD5=$(md5 -q NAFEA-TV.ipa)
+          echo "=== NAFEA TV IPA ==="
+          echo "ipa bytes: $SIZE"
+          echo "ipa md5: $MD5"
+          echo "=== publishing a link that needs no login (gofile.io) ==="
+          set +e
+          SRV=$(curl -s --max-time 20 https://api.gofile.io/servers | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['servers'][0]['name'])" 2>/dev/null)
+          echo "gofile host: $SRV"
+          curl -s --max-time 300 -F "file=@NAFEA-TV.ipa" "https://$SRV.gofile.io/contents/uploadfile" -o gofile.json
+          python3 -c "import json;d=json.load(open('gofile.json'))['data'];print('DOWNLOAD PAGE:',d['downloadPage']);print('SIZE:',d['size'],'MD5:',d['md5'])" 2>/dev/null || echo "gofile upload did not return a link"
+          set -e
+          echo "=== end of build ==="
     artifacts:
       - ios/NAFEA-TV.ipa
       - ios/xcodebuild.log
