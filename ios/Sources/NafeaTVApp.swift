@@ -182,7 +182,7 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
 /// Full-screen VLCKit player. The engine ships inside the app, so H.265, raw TS
 /// and MKV play here even though Safari's own player refuses them.
 final class VLCPlayerController: UIViewController {
-    private let player = VLCMediaPlayer()
+    private let player = VLCMediaPlayer(options: [])
     private let mediaURL: URL
     private let titleText: String
 
