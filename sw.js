@@ -1,5 +1,5 @@
-const CACHE = 'nafea-tv-20270101-005948';
-const BUILD = '20270101-005948';
+const CACHE = 'nafea-tv-20270101-014338';
+const BUILD = '20270101-014338';
 const SHELL = ['./', 'index.html', 'build.js', 'app.js', 'platform-web.js', 'sw-register.js', 'styles.css', 'icon.png', 'manifest.webmanifest', 'vendor/hls.min.js'];
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).catch(() => {})); });
 self.addEventListener('activate', (e) => { e.waitUntil((async () => {

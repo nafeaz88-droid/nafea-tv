@@ -25,6 +25,7 @@
   var build = window.NAFEA_BUILD || 'dev';
   var version = ((window.NAFEA_NATIVE && window.NAFEA_NATIVE.version) || '1.4.0') + ' · ' + build;
   var playToken = 0;
+  var currentPlay = null;
 
   function nowIso() { return new Date().toISOString(); }
 
@@ -129,6 +130,188 @@
     if (exitCb) exitCb({ code: 1, error: reason, raw: reason });
   }
 
+  /* The web player: an HTML5 <video> inside the panel, and the fallback when
+   * the native VLC screen opens but never plays anything (a black screen with
+   * no sound), so a channel still ends up with a picture. */
+  function webPlay(url, title) {
+    var v = panelVideo();
+    if (!v) { fail('player element missing'); return Promise.resolve({ ok: false, error: 'no player element' }); }
+
+    // app.js hides the element before handing off to the native engine; the
+    // web build draws into that same element, so it has to be visible again.
+    v.style.visibility = '';
+    v.style.display = '';
+    clearVideo();
+
+    var token = ++playToken;
+    var isHls = /\.m3u8(\?|$)/i.test(url);
+    var isMkv = /\.mkv(\?|$)/i.test(url);
+    var nativeHls = v.canPlayType('application/vnd.apple.mpegurl') !== '';
+    var mseOk = !!(window.ManagedMediaSource || window.MediaSource);
+    var hlsJsOk = !!(window.Hls && window.Hls.isSupported && window.Hls.isSupported());
+
+    diagLine('PLAY ' + maskUrl(url) + ' [' + (title || '') + ']');
+
+    if (isMkv) {
+      fail('صيغة MKV مش مدعومة في المتصفح — الأفلام بصيغة MP4 بس هي اللي هتشتغل');
+      return Promise.resolve({ ok: true, engine: 'unsupported-mkv' });
+    }
+
+    if (!hasNative) {
+      // Phones have no keyboard and no hover: native controls give a way to
+      // start playback if the browser blocks autoplay, and a fullscreen button.
+      v.controls = true;
+      v.setAttribute('playsinline', '');
+      v.setAttribute('webkit-playsinline', '');
+    }
+
+    var engine = 'html5';
+
+    function attachHlsJs() {
+      if (!hlsJsOk) return false;
+      try {
+        hls = new window.Hls({ maxBufferLength: 30, lowLatencyMode: false, enableWorker: true });
+        hls.on(window.Hls.Events.MANIFEST_PARSED, function (_e, data) {
+          try {
+            var lv = (data && data.levels && data.levels[0]) || {};
+            diagLine('manifest: levels=' + ((data && data.levels) ? data.levels.length : 0) +
+                     ' video=' + (lv.videoCodec || '?') + ' audio=' + (lv.audioCodec || '?'));
+          } catch (e) { /* ignore */ }
+        });
+        hls.on(window.Hls.Events.ERROR, function (_e, data) {
+          if (!data) return;
+          var resp = data.response || {};
+          var detail = 'hls.js ' + (data.fatal ? 'fatal ' : '') + (data.details || data.type || 'error') +
+                       ' | status=' + (resp.code || '-') +
+                       ' | url=' + maskUrl(data.url || resp.url || '') +
+                       ' | text=' + String(resp.text || '').slice(0, 120);
+          diagLine(detail);
+        });
+        hls.loadSource(url);
+        hls.attachMedia(v);
+        engine = 'hls.js';
+        return true;
+      } catch (e) {
+        diagLine('hls.js setup failed: ' + (e && e.message));
+        return false;
+      }
+    }
+
+    function attachNative() {
+      if (hls) { try { hls.destroy(); } catch (e) {} hls = null; }
+      v.src = url;
+      engine = isHls ? 'native-hls' : 'html5';
+    }
+
+    // Start with hls.js when the browser can feed it (it transmuxes TS to
+    // fMP4, which sidesteps a native HLS path that loads but never decodes).
+    if (isHls) {
+      // Say out loud whether the manifest is readable from this page at all:
+      // a cross-origin playlist without CORS headers kills hls.js before it
+      // can transmux anything, and that is a different fault from a codec.
+      fetch(url, { method: 'GET', cache: 'no-store' }).then(function (r) {
+        diagLine('manifest probe: status=' + r.status + ' final=' + maskUrl(r.url) +
+                 ' page=' + location.host + ' readable=true');
+      }).catch(function (e) {
+        diagLine('manifest probe: readable=false (' + (e && e.message) + ') page=' + location.host +
+                 ' target=' + maskUrl(url));
+      });
+    }
+    var started = false;
+    if (isHls && !nativeHls && hlsJsOk) started = attachHlsJs();
+    if (!started) attachNative();
+
+    diagLine('engine ' + engine + ' | nativeHls=' + nativeHls + ' | mse=' + mseOk + ' | hls.js=' + hlsJsOk);
+
+    v.onloadedmetadata = function () {
+      diagLine('meta ' + (title || '') + ': ' + v.videoWidth + 'x' + v.videoHeight +
+               ' readyState=' + v.readyState + ' engine=' + engine);
+    };
+    v.onerror = function () {
+      var e = v.error;
+      var why = e ? (e.code + ' ' + (e.message || '')) : 'unknown';
+      diagLine('video error ' + why + ' engine=' + engine + ' src=' + maskUrl(url));
+      if (typeof window.panelMsg === 'function') {
+        window.panelMsg(e && e.code === 4
+          ? 'صيغة القناة دي مش مدعومة في متصفح الايفون — جرّب قناة تانية'
+          : 'القناة مش راضية تفتح على المتصفح (' + why + ')');
+      }
+    };
+
+    function playNow() {
+      var p = v.play();
+      if (p && p.catch) p.catch(function (err) {
+        var name = (err && err.name) || '';
+        if (name === 'AbortError') {
+          diagLine('play() aborted (source switched or interrupted)');
+          return;
+        }
+        diagLine('autoplay blocked: ' + (name || err));
+        if (typeof window.panelMsg === 'function') window.panelMsg('اضغط زر التشغيل ▶ في الشريط تحت الفيديو');
+      });
+    }
+    playNow();
+
+    // A stream can load, report readyState 1 and still never produce a frame
+    // (videoWidth stays 0). Switch engine once, then give up out loud.
+    var triedSwitch = false;
+    function check(ms) {
+      setTimeout(function () {
+        if (token !== playToken) return; // another channel started
+        if (v.videoWidth > 0) {
+          diagLine('video ok ' + v.videoWidth + 'x' + v.videoHeight + ' at ' + ms + 'ms engine=' + engine);
+          // A leftover message from an earlier channel covers the picture with
+          // a dark panel; with a real frame on screen it must never stay.
+          v.style.visibility = '';
+          var msgEl = document.getElementById('pp-msg');
+          if (msgEl && !msgEl.hidden) {
+            if (typeof window.panelMsg === 'function') window.panelMsg('');
+            diagLine('cleared a panel message that was covering the picture');
+          }
+          return;
+        }
+        // Audio-only with no picture after the first window: on iOS this is the
+        // HEVC-in-MPEG-TS case, which Safari's decoder refuses.
+        if (engine === 'native-hls') {
+          diagLine('native HLS gave audio but no picture at ' + ms + 'ms (videoWidth=0)');
+        }
+        diagLine('no picture at ' + ms + 'ms: videoWidth=0 readyState=' + v.readyState + ' engine=' + engine);
+        if (!triedSwitch) {
+          triedSwitch = true;
+          if (engine === 'hls.js' && nativeHls) {
+            diagLine('falling back to native HLS');
+            attachNative();
+            playNow();
+            check(6000);
+            return;
+          }
+          if (engine !== 'hls.js' && hlsJsOk) {
+            diagLine('falling back to hls.js');
+            if (attachHlsJs()) { playNow(); check(6000); return; }
+          }
+        }
+        if (typeof window.panelMsg === 'function') {
+          window.panelMsg('المتصفح مش قادر يفك صورة القناة دي (الصوت شغال). جرّب قناة تانية، أو استخدم نسخة الويندوز');
+        }
+      }, ms);
+    }
+    check(nativeHls ? 8000 : 4000);
+
+    return Promise.resolve({ ok: true, engine: engine });
+  }
+
+  /* The native shell calls this when its player came up but never started
+   * playing: the same URL goes to the web player instead of leaving a black
+   * screen on the phone. */
+  window.__nafeaVlcFallback = function (reason) {
+    diagLine('vlc started nothing (' + (reason || 'unknown') + ') | using the web player');
+    if (hasNative) { callNative('stop', []).catch(function () {}); }
+    if (typeof window.panelMsg === 'function') { window.panelMsg('بيفتح بمحرك المتصفح…'); }
+    var p = currentPlay;
+    if (!p) return;
+    webPlay(p.url, p.title);
+  };
+
   window.nafea = {
     get: function (url) {
       diagLine('GET ' + maskUrl(url));
@@ -185,177 +368,15 @@
       // Native shell with the VLC engine: it plays what the browser cannot.
       if (hasNative && window.NAFEA_NATIVE && window.NAFEA_NATIVE.engine === 'vlc') {
         diagLine('PLAY (vlc) ' + maskUrl(url) + ' [' + (title || '') + ']');
+        currentPlay = { url: url, title: title || '' };
         return callNative('play', [url, title || '']).then(function () {
           return { ok: true, engine: 'vlc' };
         }, function (err) {
-          fail((err && err.message) || 'vlc failed');
-          return { ok: false, error: 'vlc failed' };
+          diagLine('vlc refused: ' + ((err && err.message) || 'error') + ' | using the web player');
+          return webPlay(url, title);
         });
       }
-      var v = panelVideo();
-      if (!v) { fail('player element missing'); return Promise.resolve({ ok: false, error: 'no player element' }); }
-
-      // app.js hides the element before handing off to the native engine; the
-      // web build draws into that same element, so it has to be visible again.
-      v.style.visibility = '';
-      v.style.display = '';
-      clearVideo();
-
-      var token = ++playToken;
-      var isHls = /\.m3u8(\?|$)/i.test(url);
-      var isMkv = /\.mkv(\?|$)/i.test(url);
-      var nativeHls = v.canPlayType('application/vnd.apple.mpegurl') !== '';
-      var mseOk = !!(window.ManagedMediaSource || window.MediaSource);
-      var hlsJsOk = !!(window.Hls && window.Hls.isSupported && window.Hls.isSupported());
-
-      diagLine('PLAY ' + maskUrl(url) + ' [' + (title || '') + ']');
-
-      if (isMkv) {
-        fail('صيغة MKV مش مدعومة في المتصفح — الأفلام بصيغة MP4 بس هي اللي هتشتغل');
-        return Promise.resolve({ ok: true, engine: 'unsupported-mkv' });
-      }
-
-      if (!hasNative) {
-        // Phones have no keyboard and no hover: native controls give a way to
-        // start playback if the browser blocks autoplay, and a fullscreen button.
-        v.controls = true;
-        v.setAttribute('playsinline', '');
-        v.setAttribute('webkit-playsinline', '');
-      }
-
-      var engine = 'html5';
-
-      function attachHlsJs() {
-        if (!hlsJsOk) return false;
-        try {
-          hls = new window.Hls({ maxBufferLength: 30, lowLatencyMode: false, enableWorker: true });
-          hls.on(window.Hls.Events.MANIFEST_PARSED, function (_e, data) {
-            try {
-              var lv = (data && data.levels && data.levels[0]) || {};
-              diagLine('manifest: levels=' + ((data && data.levels) ? data.levels.length : 0) +
-                       ' video=' + (lv.videoCodec || '?') + ' audio=' + (lv.audioCodec || '?'));
-            } catch (e) { /* ignore */ }
-          });
-          hls.on(window.Hls.Events.ERROR, function (_e, data) {
-            if (!data) return;
-            var resp = data.response || {};
-            var detail = 'hls.js ' + (data.fatal ? 'fatal ' : '') + (data.details || data.type || 'error') +
-                         ' | status=' + (resp.code || '-') +
-                         ' | url=' + maskUrl(data.url || resp.url || '') +
-                         ' | text=' + String(resp.text || '').slice(0, 120);
-            diagLine(detail);
-          });
-          hls.loadSource(url);
-          hls.attachMedia(v);
-          engine = 'hls.js';
-          return true;
-        } catch (e) {
-          diagLine('hls.js setup failed: ' + (e && e.message));
-          return false;
-        }
-      }
-
-      function attachNative() {
-        if (hls) { try { hls.destroy(); } catch (e) {} hls = null; }
-        v.src = url;
-        engine = isHls ? 'native-hls' : 'html5';
-      }
-
-      // Start with hls.js when the browser can feed it (it transmuxes TS to
-      // fMP4, which sidesteps a native HLS path that loads but never decodes).
-      if (isHls) {
-        // Say out loud whether the manifest is readable from this page at all:
-        // a cross-origin playlist without CORS headers kills hls.js before it
-        // can transmux anything, and that is a different fault from a codec.
-        fetch(url, { method: 'GET', cache: 'no-store' }).then(function (r) {
-          diagLine('manifest probe: status=' + r.status + ' final=' + maskUrl(r.url) +
-                   ' page=' + location.host + ' readable=true');
-        }).catch(function (e) {
-          diagLine('manifest probe: readable=false (' + (e && e.message) + ') page=' + location.host +
-                   ' target=' + maskUrl(url));
-        });
-      }
-      var started = false;
-      if (isHls && !nativeHls && hlsJsOk) started = attachHlsJs();
-      if (!started) attachNative();
-
-      diagLine('engine ' + engine + ' | nativeHls=' + nativeHls + ' | mse=' + mseOk + ' | hls.js=' + hlsJsOk);
-
-      v.onloadedmetadata = function () {
-        diagLine('meta ' + (title || '') + ': ' + v.videoWidth + 'x' + v.videoHeight +
-                 ' readyState=' + v.readyState + ' engine=' + engine);
-      };
-      v.onerror = function () {
-        var e = v.error;
-        var why = e ? (e.code + ' ' + (e.message || '')) : 'unknown';
-        diagLine('video error ' + why + ' engine=' + engine + ' src=' + maskUrl(url));
-        if (typeof window.panelMsg === 'function') {
-          window.panelMsg(e && e.code === 4
-            ? 'صيغة القناة دي مش مدعومة في متصفح الايفون — جرّب قناة تانية'
-            : 'القناة مش راضية تفتح على المتصفح (' + why + ')');
-        }
-      };
-
-      function playNow() {
-        var p = v.play();
-        if (p && p.catch) p.catch(function (err) {
-          var name = (err && err.name) || '';
-          if (name === 'AbortError') {
-            diagLine('play() aborted (source switched or interrupted)');
-            return;
-          }
-          diagLine('autoplay blocked: ' + (name || err));
-          if (typeof window.panelMsg === 'function') window.panelMsg('اضغط زر التشغيل ▶ في الشريط تحت الفيديو');
-        });
-      }
-      playNow();
-
-      // A stream can load, report readyState 1 and still never produce a frame
-      // (videoWidth stays 0). Switch engine once, then give up out loud.
-      var triedSwitch = false;
-      function check(ms) {
-        setTimeout(function () {
-          if (token !== playToken) return; // another channel started
-          if (v.videoWidth > 0) {
-            diagLine('video ok ' + v.videoWidth + 'x' + v.videoHeight + ' at ' + ms + 'ms engine=' + engine);
-            // A leftover message from an earlier channel covers the picture with
-            // a dark panel; with a real frame on screen it must never stay.
-            v.style.visibility = '';
-            var msgEl = document.getElementById('pp-msg');
-            if (msgEl && !msgEl.hidden) {
-              if (typeof window.panelMsg === 'function') window.panelMsg('');
-              diagLine('cleared a panel message that was covering the picture');
-            }
-            return;
-          }
-          // Audio-only with no picture after the first window: on iOS this is the
-          // HEVC-in-MPEG-TS case, which Safari's decoder refuses.
-          if (engine === 'native-hls') {
-            diagLine('native HLS gave audio but no picture at ' + ms + 'ms (videoWidth=0)');
-          }
-          diagLine('no picture at ' + ms + 'ms: videoWidth=0 readyState=' + v.readyState + ' engine=' + engine);
-          if (!triedSwitch) {
-            triedSwitch = true;
-            if (engine === 'hls.js' && nativeHls) {
-              diagLine('falling back to native HLS');
-              attachNative();
-              playNow();
-              check(6000);
-              return;
-            }
-            if (engine !== 'hls.js' && hlsJsOk) {
-              diagLine('falling back to hls.js');
-              if (attachHlsJs()) { playNow(); check(6000); return; }
-            }
-          }
-          if (typeof window.panelMsg === 'function') {
-            window.panelMsg('المتصفح مش قادر يفك صورة القناة دي (الصوت شغال). جرّب قناة تانية، أو استخدم نسخة الويندوز');
-          }
-        }, ms);
-      }
-      check(nativeHls ? 8000 : 4000);
-
-      return Promise.resolve({ ok: true, engine: engine });
+      return webPlay(url, title);
     },
     moveMpv: function () { /* the <video> lives in the panel, nothing to move */ },
     stopMpv: function () {

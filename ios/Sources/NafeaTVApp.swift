@@ -108,14 +108,36 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
     private func presentPlayer(url: URL, title: String) {
         DispatchQueue.main.async {
             self.dismissPlayer()
-            let root = self.webView?.window?.rootViewController ?? Self.keyWindowRoot()
-            guard let root = root else { return }
+            guard let host = self.topViewController() else {
+                // Nothing to present from. Say so instead of leaving the phone
+                // on a black screen while the web layer believes VLC is up.
+                self.runInWeb("window.__nafeaVlcFallback && window.__nafeaVlcFallback('no view controller')")
+                return
+            }
             let controller = VLCPlayerController(url: url, title: title)
             controller.modalPresentationStyle = .fullScreen
-            var top = root
-            while let presented = top.presentedViewController { top = presented }
+            controller.onNothingPlayed = { [weak self, weak controller] reason in
+                guard let self = self else { return }
+                controller?.dismiss(animated: true) {
+                    self.runInWeb("window.__nafeaVlcFallback && window.__nafeaVlcFallback('\(reason)')")
+                }
+            }
             self.playerController = controller
-            top.present(controller, animated: true, completion: nil)
+            host.present(controller, animated: true, completion: nil)
+        }
+    }
+
+    /// The controller to present from: follow the chain the web view sits in
+    /// rather than assuming the root controller can present.
+    private func topViewController() -> UIViewController? {
+        var top = webView?.window?.rootViewController ?? Self.keyWindowRoot()
+        while let presented = top?.presentedViewController { top = presented }
+        return top
+    }
+
+    private func runInWeb(_ js: String) {
+        DispatchQueue.main.async {
+            self.webView?.evaluateJavaScript(js, completionHandler: nil)
         }
     }
 
@@ -186,6 +208,11 @@ final class VLCPlayerController: UIViewController {
     private let player = VLCMediaPlayer(options: [])
     private let mediaURL: URL
     private let titleText: String
+    /// Called when the player is up but never starts: the web layer then plays
+    /// the same URL itself, which is better than a black screen with no sound.
+    var onNothingPlayed: ((String) -> Void)?
+    private var watchdog: Timer?
+    private let openedAt = Date()
 
     init(url: URL, title: String) {
         self.mediaURL = url
@@ -203,6 +230,7 @@ final class VLCPlayerController: UIViewController {
         let media = VLCMedia(url: mediaURL)
         player.media = media
         player.play()
+        startWatchdog()
 
         let close = UIButton(type: .system)
         close.setTitle("✕", for: .normal)
@@ -235,11 +263,34 @@ final class VLCPlayerController: UIViewController {
     }
 
     override func viewWillDisappear(_ animated: Bool) {
+        watchdog?.invalidate()
+        watchdog = nil
         player.stop()
         super.viewWillDisappear(animated)
     }
 
+    /// VLCKit can hold a black screen when it cannot open the stream: no
+    /// picture and no sound. Give it a few seconds, then hand the URL back.
+    private func startWatchdog() {
+        watchdog?.invalidate()
+        watchdog = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] timer in
+            guard let self = self else { timer.invalidate(); return }
+            if self.player.isPlaying || self.player.state == .playing {
+                timer.invalidate()
+                self.watchdog = nil
+                return
+            }
+            if Date().timeIntervalSince(self.openedAt) >= 8 {
+                timer.invalidate()
+                self.watchdog = nil
+                self.onNothingPlayed?("no playback after 8s")
+            }
+        }
+    }
+
     @objc private func closeTapped() {
+        watchdog?.invalidate()
+        watchdog = nil
         player.stop()
         dismiss(animated: true, completion: nil)
     }
