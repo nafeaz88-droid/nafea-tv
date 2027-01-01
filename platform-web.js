@@ -28,23 +28,55 @@
 
   function nowIso() { return new Date().toISOString(); }
 
-  /* Credentials live inside panel URLs: /live/<user>/<pass>/<id> and
+  /* Credentials live inside panel URLs: /live/<user>/<pass>/<id>, and
    * player_api.php?username=..&password=... . Nothing that leaves this file may
-   * carry them, including the diagnostic log the user copies. */
-  function maskUrl(u) {
-    var s = String(u == null ? '' : u);
-    s = s.replace(/([?&](?:username|password)=)[^&#\s]*/gi, '$1***');
+   * carry them, including the diagnostic log the user copies and pastes. Two
+   * layers, because either one alone has gaps: the values this session knows,
+   * masked wherever they appear, and the positional shapes, masked even before
+   * the login is known. */
+  var secrets = [];
+
+  function addSecret(v) {
+    var raw = String(v == null ? '' : v).trim();
+    if (raw.length < 3) return;
+    [raw, encodeURIComponent(raw)].forEach(function (cand) {
+      if (cand && secrets.indexOf(cand) === -1) secrets.push(cand);
+    });
+  }
+
+  function setSecrets(user, pass) {
+    addSecret(user);
+    addSecret(pass);
+    return secrets.length;
+  }
+
+  function rememberConfig(cfg) {
+    if (!cfg) return;
+    addSecret(cfg.user); addSecret(cfg.pass);
+    addSecret(cfg.username); addSecret(cfg.password);
+    if (Array.isArray(cfg.playlists)) {
+      cfg.playlists.forEach(function (pl) { addSecret(pl && pl.user); addSecret(pl && pl.pass); });
+    }
+  }
+
+  function scrub(text) {
+    var s = String(text == null ? '' : text);
+    // 1. named parameters, whatever their value
+    s = s.replace(/([?&](?:username|password|user|pass|pw|token|api_key)=)[^&#\s]*/gi, '$1***');
+    // 2. the credential values themselves, as a whole path segment, query value
+    //    or delimited word, so a shape nobody predicted is still covered
+    for (var i = 0; i < secrets.length; i++) {
+      var esc = secrets[i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      s = s.replace(new RegExp('(^|[\\/?#&=:\\s])' + esc + '(?=[\\/?#&=\\s]|$)', 'gi'), '$1***');
+    }
+    // 3. positional shapes, so a URL is masked even before the login is known
     s = s.replace(/\/(live|movie|series|timeshift|play|hls|stream)\/[^/\s]+\/[^/\s]+\//gi, '/$1/***/***/');
-    s = s.replace(/(:\/\/[^/\s]+)\/[^/\s]+\/[^/\s]+\/(\d+\.(?:m3u8|ts|mp4|mkv|avi))/gi, '$1/***/***/$2');
+    s = s.replace(/(:\/\/[^/\s]+)\/[^/\s]+\/[^/\s]+\/(\d+\.(?:m3u8|ts|mp4|mkv|avi|mp3|aac))/gi, '$1/***/***/$2');
     return s;
   }
 
-  function sanitizeLine(line) {
-    var out = String(line == null ? '' : line);
-    out = out.replace(/([?&](?:username|password)=)[^&#\s]*/gi, '$1***');
-    out = out.replace(/\/(live|movie|series|timeshift|play|hls|stream)\/[^/\s]+\/[^/\s]+\//gi, '/$1/***/***/');
-    return out;
-  }
+  function maskUrl(u) { return scrub(u); }
+  function sanitizeLine(line) { return scrub(line); }
 
   function diagLine(text) {
     diag.push(nowIso() + ' ' + sanitizeLine(text));
@@ -339,6 +371,10 @@
       if (hasNative) return callNative('diagGet', []);
       return Promise.resolve(diag.map(sanitizeLine).join('\n'));
     },
+    /* The app hands over the credentials it is using, so the redactor knows the
+     * exact values as well as the shapes. */
+    setSecrets: function (user, pass) { return Promise.resolve(setSecrets(user, pass)); },
+    mask: function (text) { return scrub(text); },
     diagOpen: function () { return Promise.resolve({ ok: true }); },
     diagClear: function () {
       diag.length = 0;
@@ -355,5 +391,6 @@
     }
   }, true);
 
+  rememberConfig(readConfig());
   diagLine('NAFEA TV build ' + build + ' | shim ready (' + (hasNative ? (android ? 'android' : 'ios') : 'web') + ')');
 })();

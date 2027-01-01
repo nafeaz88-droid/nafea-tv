@@ -122,6 +122,9 @@ async function doLogin(hostRaw, user, pass, remember, quiet) {
   try {
     S.creds = { host: base, user: user, pass: pass };
     S.base = base;
+    /* Hand the redactor the exact values it must never print: the diagnostic
+     * log carries playback URLs, and those put the login in the path. */
+    try { if (window.nafea && window.nafea.setSecrets) window.nafea.setSecrets(user, pass); } catch (e) { /* ignore */ }
 
     const j = await api({});
     const ui = j && j.user_info;
