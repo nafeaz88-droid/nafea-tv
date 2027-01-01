@@ -102,6 +102,18 @@ workflows:
             exit 1
           fi
           echo "engine check: framework=$([ -f "$VLC_FRAMEWORK" ] && echo yes || echo no) binary_bytes=$BIN_BYTES"
+          # An app with no compiled icon shows a blank grid on the home screen,
+          # so the icon set has to be inside the bundle, not just in the repo.
+          if [ ! -f "$APP/Assets.car" ]; then
+            echo "FAIL: no Assets.car in the app, the AppIcon set did not compile"
+            exit 1
+          fi
+          ICONS=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIcons" "$APP/Info.plist" 2>/dev/null || true)
+          echo "icon check: assets.car=$(stat -f%z "$APP/Assets.car") bytes | CFBundleIcons=${ICONS:+present}"
+          if [ -z "$ICONS" ]; then
+            echo "FAIL: Info.plist has no CFBundleIcons, iOS will draw a placeholder"
+            exit 1
+          fi
           if [ ! -f "$APP/web/index.html" ]; then
             echo "FAIL: the web bundle is missing from the app"
             exit 1
